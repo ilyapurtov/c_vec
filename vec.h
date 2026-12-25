@@ -1,11 +1,16 @@
-#pragma once
+#ifndef VEC_H
+#define VEC_H
 
+#include <stdio.h>
 #include <malloc.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define VEC_DEFAULT_CAPACITY 10
+
+// #define VEC_IMPLEMENTATION
+// #define VEC_DEBUG
 
 // errors
 #define VEC_ERR_ALLOC -1
@@ -19,6 +24,13 @@ typedef struct {
     size_t _len;
     size_t _cap;
 } Vec;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused"
+static void vec__print_err(const char* prefix, int error_code);
+#pragma clang diagnostic pop
+
+int vec__err_wrong_type_size(const char* prefix);
 
 Vec* vec_init(size_t el_size);
 int vec_init_s(Vec** vec, size_t el_size);
@@ -35,12 +47,12 @@ int vec_push_many(Vec* vec, const void* items, size_t n);
 #define vec_push(vec, item)                         \
         sizeof(typeof(item)) == vec->_el_size       \
         ? vec_push_p(vec, (typeof(item)[]){item})   \
-        : VEC_ERR_WRONG_TYPE_SIZE
+        : vec__err_wrong_type_size("vec_push")
 int vec_insert_p(Vec* vec, size_t idx, const void* item);
 #define vec_insert(vec, idx, item)                          \
         sizeof(typeof(item)) == vec->_el_size               \
         ? vec_insert_p(vec, idx, (typeof(item)[]) {item})   \
-        : VEC_ERR_WRONG_TYPE_SIZE
+        : vec__err_wrong_type_size("vec_insert")
 
 
 int vec_remove(Vec* vec, size_t idx);
@@ -61,11 +73,41 @@ void vec_clear(Vec* vec);
 
 void vec_free(Vec* vec);
 
-#ifdef VEC_IMPLEMENTATION
+#endif
 
-int _vec_realloc(Vec* vec, size_t new_cap) {
+#ifdef VEC_IMPLEMENTATION
+#undef VEC_IMPLEMENTATION
+
+static void vec__print_err(const char* prefix, int error_code) {
+    #ifdef VEC_DEBUG
+    switch(error_code) {
+        case 0: break;
+        case VEC_ERR_ALLOC:                 fprintf(stderr, "%s: %s\n", prefix, "memory allocation error");
+        break;
+        case VEC_ERR_INDEX_OUT_OF_BOUNDS:   fprintf(stderr, "%s: %s\n", prefix, "index out of bounds");
+        break;
+        case VEC_ERR_WRONG_TYPE_SIZE:       fprintf(stderr, "%s: %s\n", prefix, "the size of the provided item doesn't match vec->_el_size");
+        break;
+        case VEC_ERR_WRONG_EL_SIZE:         fprintf(stderr, "%s: %s\n", prefix, "el_size cannot be zero");
+        break;
+        default:                            fprintf(stderr, "%s: %s\n", prefix, "[no error message provided]");
+        break;
+    }
+    #else
+    (void)prefix;
+    (void)error_code;
+    #endif // VEC_DEBUG
+}
+
+int vec__err_wrong_type_size(const char* prefix) {
+    vec__print_err(prefix, VEC_ERR_WRONG_TYPE_SIZE);
+    return VEC_ERR_WRONG_TYPE_SIZE;
+}
+
+static int vec_realloc(Vec* vec, size_t new_cap) {
     void* data = realloc(vec->_data, new_cap * vec->_el_size);
     if (!data) {
+        vec__print_err("vec_init_with_cap_s", VEC_ERR_ALLOC);
         return VEC_ERR_ALLOC;
     }
 
@@ -91,14 +133,19 @@ Vec* vec_init_with_cap(size_t el_size, size_t cap) {
 }
 
 int vec_init_with_cap_s(Vec** vec, size_t el_size, size_t cap) {
-    if (el_size == 0) return VEC_ERR_WRONG_EL_SIZE;
+    if (el_size == 0) {
+        vec__print_err("vec_init_with_cap_s", VEC_ERR_WRONG_EL_SIZE);
+        return VEC_ERR_WRONG_EL_SIZE;
+    }
     void* data = cap != 0 ? malloc(cap * el_size) : NULL;
     if (!data && cap != 0) {
+        vec__print_err("vec_init_with_cap_s", VEC_ERR_ALLOC);
         return VEC_ERR_ALLOC;
     }
     Vec* tmp = calloc(1, sizeof(*tmp));
     if (!tmp) {
         free(data);
+        vec__print_err("vec_init_with_cap_s", VEC_ERR_ALLOC);
         return VEC_ERR_ALLOC;
     }
     tmp->_el_size = el_size;
@@ -126,17 +173,14 @@ int vec_init_with_items_s(Vec** vec, size_t el_size, const void* items,
 
 int vec_reserve(Vec* vec, size_t new_cap) {
     if (new_cap <= vec->_cap) return 0;
-    int ret = _vec_realloc(vec, new_cap);
-    if (ret != 0) {
-        return ret;
-    }
-    return 0;
+    int ret = vec_realloc(vec, new_cap);
+    return ret;
 }
 
 int vec_push_p(Vec* vec, const void* item) {
     if (vec->_len == vec->_cap) {
         size_t new_cap = vec->_cap == 0 ? 2 : vec->_cap * 2;
-        int ret = _vec_realloc(vec, new_cap);
+        int ret = vec_realloc(vec, new_cap);
         if (ret != 0) {
             return ret;
         }
@@ -161,11 +205,12 @@ int vec_insert_p(Vec* vec, size_t idx, const void* item) {
     if (idx == vec->_len) {
         return vec_push_p(vec, item);
     } else if (idx > vec->_len) {
+        vec__print_err("vec_insert_p", VEC_ERR_INDEX_OUT_OF_BOUNDS);
         return VEC_ERR_INDEX_OUT_OF_BOUNDS;
     }
 
     if (vec->_len == vec->_cap) {
-        int ret = _vec_realloc(vec, vec->_cap * 2);
+        int ret = vec_realloc(vec, vec->_cap * 2);
         if (ret != 0) {
             return ret;
         }
@@ -183,6 +228,7 @@ int vec_insert_p(Vec* vec, size_t idx, const void* item) {
 
 int vec_remove(Vec* vec, size_t idx) {
     if (idx >= vec->_len) {
+        vec__print_err("vec_remove", VEC_ERR_INDEX_OUT_OF_BOUNDS);
         return VEC_ERR_INDEX_OUT_OF_BOUNDS;
     } else if (idx == vec->_len - 1) {
         vec_pop(vec);
@@ -207,6 +253,7 @@ void* vec_get(const Vec* vec, size_t idx) {
     if (idx < vec->_len) {
         return vec->_data + idx * vec->_el_size;
     } else {
+        vec__print_err("vec_get", VEC_ERR_INDEX_OUT_OF_BOUNDS);
         return NULL;
     }
 }
