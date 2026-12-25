@@ -1,4 +1,6 @@
 #include <assert.h>
+
+#define VEC_IMPLEMENTATION
 #include "vec.h"
 
 void test_init() {
